@@ -1,5 +1,9 @@
 # Foxglove Extensions
 
+![GitHub License](https://img.shields.io/github/license/adityakamath/foxglove_extensions)
+[![Website](https://img.shields.io/badge/Website-kamathrobotics.com-blue)](https://kamathrobotics.com)
+[![Ask DeepWiki (Experimental)](https://deepwiki.com/badge.svg)](https://deepwiki.com/adityakamath/foxglove_extensions)
+
 Custom [Foxglove](https://foxglove.dev) extensions.
 
 ## Extensions
