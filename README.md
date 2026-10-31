@@ -1,7 +1,6 @@
 # Foxglove Extensions
 
 ![GitHub License](https://img.shields.io/github/license/adityakamath/foxglove_extensions)
-[![Ask DeepWiki (Experimental)](https://deepwiki.com/badge.svg)](https://deepwiki.com/adityakamath/foxglove_extensions)
 
 Custom [Foxglove](https://foxglove.dev) extensions.
 
