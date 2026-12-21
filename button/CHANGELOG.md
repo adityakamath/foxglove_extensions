@@ -1,16 +1,14 @@
 # kamath-robotics-button version history
 
-## 0.2.0
+## 0.0.2
 
-- Optional State Topic setting in service mode
-- Service events are also read from a remapped `service_event` topic
-- A hint is shown when there is no source of state feedback
-
-## 0.1.0
-
-- Button state follows external changes: topic messages in publisher mode, service introspection events in service mode
+- Button state follows changes made outside the panel: `std_msgs/Bool` messages in publisher mode, and a state source in service mode
+- Service mode: optional **State Topic** setting for a `std_msgs/Bool` topic that reports the current state
+- Service mode: without a State Topic, service introspection events are used (`<service>/_service_event` with `foxglove_bridge` `include_hidden:=true`, or remapped to `<service>/service_event`)
+- A hint is shown in service mode when there is no source of state feedback
 - A toggle reverts if its service call fails or returns `success: false`
 - A push button only releases what was pressed in the panel
+- Documentation: state sync, troubleshooting, and installation from a `.foxe` file
 
 ## 0.0.1
 
