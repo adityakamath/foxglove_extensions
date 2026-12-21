@@ -8,6 +8,8 @@ A Foxglove extension that provides a configurable toggle or push button for send
   - **Publisher**: Publishes `std_msgs/Bool` messages on state change
   - **Service Call**: Calls `std_srvs/SetBool` service on state change
 
+- **State Sync:** Follows changes made from the CLI or other nodes, through a state topic or service events
+
 - **Button Types:**
   - **Toggle**: Click to switch states (latching)
   - **Push**: Active while held (momentary)
@@ -51,6 +53,48 @@ To use [ROS 2 service introspection](https://docs.ros.org/en/lyrical/Tutorials/D
 
 Volatile events are not replayed, so a newly opened panel shows the inactive state until the next change.
 
+### Using a State Topic
+
+Use this when a node already reports the state on a `std_msgs/Bool` topic. For example:
+
+| Service Name | State Topic |
+|---|---|
+| `/emergency_stop` | `/emergency_stop_active` |
+| `/moveit` | `/moveit_active` |
+| `/use_leader` | `/use_leader_active` |
+
+The topic must report every change, including calls that did not come from the button. A minimal latched publisher:
+
+```python
+from rclpy.qos import DurabilityPolicy, QoSProfile
+from std_msgs.msg import Bool
+
+qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+state_pub = node.create_publisher(Bool, 'emergency_stop_active', qos)
+state_pub.publish(Bool(data=True))  # publish on every change
+```
+
+### Button Behavior
+
+- A toggle flips as soon as it is clicked, and reverts if the call fails or returns `success: false`.
+- A push button sends `true` while held and `false` on release. It only releases what was pressed in the panel.
+- **No state feedback** under the button means there is no State Topic and no visible service event topic.
+
+> **Safety:** the button is a convenience, not a safety indicator. It also shows the inactive state when no state has reached it, or when the node reporting the state has stopped. Do not rely on it to confirm that an emergency stop is engaged or released.
+
+## Troubleshooting
+
+If the button does not follow external calls:
+
+1. **Version:** check that Foxglove shows the latest Button version, then restart Foxglove.
+2. **Names:** include the leading `/` in the service and topic names.
+3. **State Topic:** `ros2 topic echo <state_topic>` should print a message after each call. If the field is filled in, service events are not used.
+4. **Service events:** `ros2 topic echo <service>/_service_event` should show `event_type` 1 and 2 for each call.
+   - No messages: introspection is not enabled on the server.
+   - `request: []`: introspection is set to metadata only. Use contents.
+   - Only `event_type` 2: set an explicit QoS depth on the server.
+5. **Bridge:** `ros2 param get /foxglove_bridge include_hidden` should be `True`, unless you use a State Topic or a remap.
+
 ## Configuration
 
 Access the panel settings (gear icon) to configure:
@@ -68,7 +112,12 @@ Access the panel settings (gear icon) to configure:
 
 ## Installation
 
-**From releases:** Download the `.foxe` file → **Extensions** → **Install Extension** in Foxglove
+**From a `.foxe` file:** drag the file into the Foxglove window. To build one:
+
+```sh
+cd foxglove_extensions/button
+npm install && npm run package
+```
 
 **From source:**
 ```sh
@@ -94,7 +143,7 @@ Refresh Foxglove (`Ctrl+R`) to see changes.
 - **Hot Reload**: Changes require rebuilding (`npm run local-install`) and refreshing Foxglove (`Ctrl+R`)
 - **Debugging**: Open Foxglove DevTools (**Help** → **Toggle Developer Tools**) to see console logs
 - **State Persistence**: Button settings are saved per-layout and persist across sessions
-- **Testing**: Configure the button with a test topic and use `ros2 topic echo` to verify output
+- **Testing**: In publisher mode, use `ros2 topic echo` to verify output. In service mode, use `ros2 service call` to check that the button follows
 
 ## License
 
