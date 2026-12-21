@@ -26,13 +26,15 @@ Service Call mode needs the following:
 1. The service server publishes introspection events with contents:
 
    ```python
-   from rclpy.qos import qos_profile_system_default
+   from rclpy.qos import QoSProfile
    from rclpy.service_introspection import ServiceIntrospectionState
 
    service.configure_introspection(
-       node.get_clock(), qos_profile_system_default, ServiceIntrospectionState.CONTENTS
+       node.get_clock(), QoSProfile(depth=10), ServiceIntrospectionState.CONTENTS
    )
    ```
+
+   Use an explicit queue depth. With `qos_profile_system_default`, the request event can be lost when the response follows immediately, and the button then does not update.
 
 2. `foxglove_bridge` 3.4.3 or newer, with hidden topics included:
 
