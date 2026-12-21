@@ -19,9 +19,16 @@ A Foxglove extension that provides a configurable toggle or push button for send
 The button follows changes made elsewhere, such as from the ROS 2 CLI or another node.
 
 - **Publisher mode:** the button follows `std_msgs/Bool` messages on the configured topic.
-- **Service Call mode:** the button follows successful calls, using [ROS 2 service introspection](https://docs.ros.org/en/lyrical/Tutorials/Demos/Service-Introspection.html) on `<service>/_service_event`.
+- **Service Call mode:** clicks call the service. The state comes from the first of these that applies:
 
-Service Call mode needs the following:
+| Condition | State comes from |
+|---|---|
+| **State Topic** is set | That `std_msgs/Bool` topic. No bridge or server changes needed. Publish it as transient local so new panels get the current state. |
+| `<service>/_service_event` is visible | Service introspection events (`foxglove_bridge` with `include_hidden:=true`) |
+| `<service>/service_event` is visible | The same events, remapped with `-r /my_service/_service_event:=/my_service/service_event` |
+| None of the above | Nothing. The button still calls the service, but does not follow external changes. |
+
+To use [ROS 2 service introspection](https://docs.ros.org/en/lyrical/Tutorials/Demos/Service-Introspection.html) events:
 
 1. The service server publishes introspection events with contents:
 
@@ -36,13 +43,13 @@ Service Call mode needs the following:
 
    Use an explicit queue depth. With `qos_profile_system_default`, the request event can be lost when the response follows immediately, and the button then does not update.
 
-2. `foxglove_bridge` 3.4.3 or newer, with hidden topics included:
+2. `foxglove_bridge` 3.4.3 or newer, with the event topic visible: either remapped as above, or with hidden topics included:
 
    ```sh
    ros2 launch foxglove_bridge foxglove_bridge_launch.xml include_hidden:=true
    ```
 
-Without these, service calls from the button still work, but external calls are not shown. Events are not replayed, so a newly opened panel shows the inactive state until the next change.
+Volatile events are not replayed, so a newly opened panel shows the inactive state until the next change.
 
 ## Configuration
 
@@ -52,6 +59,7 @@ Access the panel settings (gear icon) to configure:
 |---------|-------------|---------|
 | **Output Mode** | Choose between `Publisher` (topic) or `Service Call` | `Publisher` |
 | **Topic/Service Name** | The ROS 2 topic or service name | `/button` |
+| **State Topic** | Service Call mode only: `std_msgs/Bool` topic with the current state | (empty) |
 | **Button Type** | `Toggle` (latching) or `Push` (momentary) | `Toggle` |
 | **Active Color** | Color when button is in active state | Green (#10B981) |
 | **Inactive Color** | Color when button is in inactive state | Red (#EF4444) |

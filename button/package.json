@@ -4,7 +4,7 @@
   "description": "Configurable toggle/push button that publishes std_msgs/Bool or calls std_srvs/SetBool.",
   "publisher": "Kamath Robotics",
   "homepage": "https://kamathrobotics.com",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "Apache-2.0",
   "main": "./dist/extension.js",
   "keywords": ["button", "control", "boolean", "publisher", "service", "toggle", "push", "ros"],

@@ -1,4 +1,9 @@
-import { MessageEvent, PanelExtensionContext, SettingsTreeAction } from "@foxglove/extension";
+import {
+  MessageEvent,
+  PanelExtensionContext,
+  SettingsTreeAction,
+  Topic,
+} from "@foxglove/extension";
 import { ReactElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
@@ -10,6 +15,7 @@ type Settings = {
   inactiveColor: string;
   activeText: string;
   inactiveText: string;
+  stateTopic: string;
 };
 
 const DEFAULT_SETTINGS: Settings = {
@@ -20,6 +26,7 @@ const DEFAULT_SETTINGS: Settings = {
   inactiveColor: "#EF4444",
   activeText: "",
   inactiveText: "",
+  stateTopic: "",
 };
 
 // service_msgs/msg/ServiceEventInfo event types published by the service server
@@ -31,6 +38,26 @@ const MAX_PENDING_REQUESTS = 100;
 
 type BoolMessage = { data: boolean };
 
+// Where the panel reads the current state from
+type StateSource = { topic: string; type: "bool" | "serviceEvent" };
+
+// A State Topic wins. Without one, service mode needs a visible service event topic:
+// hidden (bridge with include_hidden) or remapped to a visible name.
+function findStateSource(settings: Settings, topics: readonly Topic[]): StateSource | undefined {
+  if (!settings.name) {
+    return undefined;
+  }
+  if (settings.outputMode === "publisher") {
+    return { topic: settings.name, type: "bool" };
+  }
+  if (settings.stateTopic) {
+    return { topic: settings.stateTopic, type: "bool" };
+  }
+  const candidates = [`${settings.name}/_service_event`, `${settings.name}/service_event`];
+  const topic = candidates.find((name) => topics.some((entry) => entry.name === name));
+  return topic ? { topic, type: "serviceEvent" } : undefined;
+}
+
 type ServiceEvent = {
   info: { event_type: number; client_gid: ArrayLike<number>; sequence_number: number | bigint };
   request: { data: boolean }[];
@@ -41,6 +68,7 @@ function Button({ context }: { context: PanelExtensionContext }): ReactElement {
   const [isActive, setIsActive] = useState(false);
   const [renderDone, setRenderDone] = useState<(() => void) | undefined>();
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  const [topics, setTopics] = useState<readonly Topic[]>();
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
   const containerRef = useRef<HTMLDivElement>(null);
   // Handles incoming messages; replaced whenever the watched topic changes
@@ -53,12 +81,16 @@ function Button({ context }: { context: PanelExtensionContext }): ReactElement {
   // Setup render handling and load settings (runs once)
   useLayoutEffect(() => {
     context.onRender = (renderState, done) => {
+      if (renderState.topics) {
+        setTopics(renderState.topics);
+      }
       if (renderState.currentFrame) {
         messageHandlerRef.current?.(renderState.currentFrame);
       }
       setRenderDone(() => done);
     };
     context.watch("currentFrame");
+    context.watch("topics");
 
     // Load settings
     const saved = context.initialState as Partial<Settings> | undefined;
@@ -89,14 +121,22 @@ function Button({ context }: { context: PanelExtensionContext }): ReactElement {
     return () => resizeObserver.disconnect();
   }, []);
 
+  const source = findStateSource(settings, topics ?? []);
+  const sourceTopic = source?.topic;
+  const sourceType = source?.type;
+
+  // Forget the state when the button is pointed at something else
+  useEffect(() => {
+    stateVersionRef.current += 1;
+    setIsActive(false);
+  }, [settings.name, settings.outputMode, settings.stateTopic]);
+
   // Follow state changes made outside this panel
   useEffect(() => {
-    if (!settings.name) {
+    if (!sourceTopic) {
       return;
     }
 
-    const isService = settings.outputMode === "service";
-    const topic = isService ? `${settings.name}/_service_event` : settings.name;
     const pendingRequests = new Map<string, boolean>();
 
     const applyState = ({ data }: BoolMessage) => {
@@ -104,16 +144,13 @@ function Button({ context }: { context: PanelExtensionContext }): ReactElement {
       setIsActive(data);
     };
 
-    stateVersionRef.current += 1;
-    setIsActive(false);
-
     messageHandlerRef.current = (messages) => {
       for (const event of messages) {
-        if (event.topic !== topic) {
+        if (event.topic !== sourceTopic) {
           continue;
         }
 
-        if (!isService) {
+        if (sourceType === "bool") {
           applyState(event.message as BoolMessage);
           continue;
         }
@@ -136,13 +173,13 @@ function Button({ context }: { context: PanelExtensionContext }): ReactElement {
       }
     };
 
-    context.subscribe([{ topic }]);
+    context.subscribe([{ topic: sourceTopic }]);
 
     return () => {
       messageHandlerRef.current = undefined;
       context.unsubscribeAll();
     };
-  }, [context, settings.name, settings.outputMode]);
+  }, [context, sourceTopic, sourceType]);
 
   // Update settings panel
   useEffect(() => {
@@ -183,6 +220,15 @@ function Button({ context }: { context: PanelExtensionContext }): ReactElement {
               input: "string",
               value: settings.name,
             },
+            ...(settings.outputMode === "service" && {
+              stateTopic: {
+                label: "State Topic",
+                input: "string" as const,
+                value: settings.stateTopic,
+                placeholder: "optional std_msgs/Bool topic",
+                help: "Topic that reports the current state. Leave empty to use service events.",
+              },
+            }),
             buttonMode: {
               label: "Button Type",
               input: "select",
@@ -320,6 +366,10 @@ function Button({ context }: { context: PanelExtensionContext }): ReactElement {
     };
   }, [buttonDimensions, isActive, settings.activeColor, settings.inactiveColor]);
 
+  // Only once the topic list is known, to avoid a flash while connecting
+  const showNoFeedbackHint =
+    settings.outputMode === "service" && topics != undefined && source == undefined;
+
   const displayText = isActive ? settings.activeText : settings.inactiveText;
 
   return (
@@ -327,8 +377,10 @@ function Button({ context }: { context: PanelExtensionContext }): ReactElement {
       ref={containerRef}
       style={{
         display: "flex",
+        flexDirection: "column",
         justifyContent: "center",
         alignItems: "center",
+        gap: "0.5rem",
         height: "100%",
         width: "100%",
         padding: "0.5rem",
@@ -355,6 +407,11 @@ function Button({ context }: { context: PanelExtensionContext }): ReactElement {
       >
         {displayText}
       </button>
+      {showNoFeedbackHint && (
+        <div style={{ fontSize: "12px", opacity: 0.7, textAlign: "center" }}>
+          No state feedback. Set a State Topic in the panel settings.
+        </div>
+      )}
     </div>
   );
 }
