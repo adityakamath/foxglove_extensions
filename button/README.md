@@ -14,6 +14,34 @@ A Foxglove extension that provides a configurable toggle or push button for send
 
 - **Appearance:** Configurable colors and text labels for each state
 
+## State Sync
+
+The button follows changes made elsewhere, such as from the ROS 2 CLI or another node.
+
+- **Publisher mode:** the button follows `std_msgs/Bool` messages on the configured topic.
+- **Service Call mode:** the button follows successful calls, using [ROS 2 service introspection](https://docs.ros.org/en/lyrical/Tutorials/Demos/Service-Introspection.html) on `<service>/_service_event`.
+
+Service Call mode needs the following:
+
+1. The service server publishes introspection events with contents:
+
+   ```python
+   from rclpy.qos import qos_profile_system_default
+   from rclpy.service_introspection import ServiceIntrospectionState
+
+   service.configure_introspection(
+       node.get_clock(), qos_profile_system_default, ServiceIntrospectionState.CONTENTS
+   )
+   ```
+
+2. `foxglove_bridge` 3.4.3 or newer, with hidden topics included:
+
+   ```sh
+   ros2 launch foxglove_bridge foxglove_bridge_launch.xml include_hidden:=true
+   ```
+
+Without these, service calls from the button still work, but external calls are not shown. Events are not replayed, so a newly opened panel shows the inactive state until the next change.
+
 ## Configuration
 
 Access the panel settings (gear icon) to configure:

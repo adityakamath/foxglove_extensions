@@ -1,5 +1,11 @@
 # kamath-robotics-button version history
 
+## 0.1.0
+
+- Button state follows external changes: topic messages in publisher mode, service introspection events in service mode
+- A toggle reverts if its service call fails or returns `success: false`
+- A push button only releases what was pressed in the panel
+
 ## 0.0.1
 
 - Initial release

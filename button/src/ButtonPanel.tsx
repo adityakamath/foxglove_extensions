@@ -1,4 +1,4 @@
-import { PanelExtensionContext, SettingsTreeAction } from "@foxglove/extension";
+import { MessageEvent, PanelExtensionContext, SettingsTreeAction } from "@foxglove/extension";
 import { ReactElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
@@ -22,16 +22,42 @@ const DEFAULT_SETTINGS: Settings = {
   inactiveText: "",
 };
 
+// service_msgs/msg/ServiceEventInfo event types published by the service server
+const REQUEST_RECEIVED = 1;
+const RESPONSE_SENT = 2;
+
+// Upper bound on requests still waiting for their response event
+const MAX_PENDING_REQUESTS = 100;
+
+type BoolMessage = { data: boolean };
+
+type ServiceEvent = {
+  info: { event_type: number; client_gid: ArrayLike<number>; sequence_number: number | bigint };
+  request: { data: boolean }[];
+  response: { success: boolean }[];
+};
+
 function Button({ context }: { context: PanelExtensionContext }): ReactElement {
   const [isActive, setIsActive] = useState(false);
   const [renderDone, setRenderDone] = useState<(() => void) | undefined>();
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
   const containerRef = useRef<HTMLDivElement>(null);
+  // Handles incoming messages; replaced whenever the watched topic changes
+  const messageHandlerRef = useRef<(messages: readonly MessageEvent[]) => void>();
+  // Whether a push button is currently held down in this panel
+  const isHeldRef = useRef(false);
+  // Incremented on every state change, so a failed call only reverts its own change
+  const stateVersionRef = useRef(0);
 
   // Setup render handling and load settings (runs once)
   useLayoutEffect(() => {
-    context.onRender = (_renderState, done) => setRenderDone(() => done);
+    context.onRender = (renderState, done) => {
+      if (renderState.currentFrame) {
+        messageHandlerRef.current?.(renderState.currentFrame);
+      }
+      setRenderDone(() => done);
+    };
     context.watch("currentFrame");
 
     // Load settings
@@ -62,6 +88,61 @@ function Button({ context }: { context: PanelExtensionContext }): ReactElement {
 
     return () => resizeObserver.disconnect();
   }, []);
+
+  // Follow state changes made outside this panel
+  useEffect(() => {
+    if (!settings.name) {
+      return;
+    }
+
+    const isService = settings.outputMode === "service";
+    const topic = isService ? `${settings.name}/_service_event` : settings.name;
+    const pendingRequests = new Map<string, boolean>();
+
+    const applyState = ({ data }: BoolMessage) => {
+      stateVersionRef.current += 1;
+      setIsActive(data);
+    };
+
+    stateVersionRef.current += 1;
+    setIsActive(false);
+
+    messageHandlerRef.current = (messages) => {
+      for (const event of messages) {
+        if (event.topic !== topic) {
+          continue;
+        }
+
+        if (!isService) {
+          applyState(event.message as BoolMessage);
+          continue;
+        }
+
+        const { info, request, response } = event.message as ServiceEvent;
+        const id = `${Array.from(info.client_gid).join(".")}:${info.sequence_number}`;
+
+        if (info.event_type === REQUEST_RECEIVED && request[0]) {
+          pendingRequests.set(id, request[0].data);
+          if (pendingRequests.size > MAX_PENDING_REQUESTS) {
+            pendingRequests.delete(pendingRequests.keys().next().value!);
+          }
+        } else if (info.event_type === RESPONSE_SENT) {
+          const requested = pendingRequests.get(id);
+          pendingRequests.delete(id);
+          if (requested != undefined && response[0]?.success === true) {
+            applyState({ data: requested });
+          }
+        }
+      }
+    };
+
+    context.subscribe([{ topic }]);
+
+    return () => {
+      messageHandlerRef.current = undefined;
+      context.unsubscribeAll();
+    };
+  }, [context, settings.name, settings.outputMode]);
 
   // Update settings panel
   useEffect(() => {
@@ -145,11 +226,29 @@ function Button({ context }: { context: PanelExtensionContext }): ReactElement {
         }
       } else {
         if (settings.name) {
-          context.callService?.(settings.name, { data: state })?.catch(console.error);
+          const version = ++stateVersionRef.current;
+          // A push button follows the finger, so only a toggle reverts on failure
+          const revert = () => {
+            if (settings.buttonMode === "toggle" && version === stateVersionRef.current) {
+              setIsActive(!state);
+            }
+          };
+          context
+            .callService?.(settings.name, { data: state })
+            .then((result) => {
+              if ((result as { success?: boolean } | undefined)?.success === false) {
+                console.error(`Service ${settings.name} returned success: false`, result);
+                revert();
+              }
+            })
+            .catch((error: unknown) => {
+              console.error(error);
+              revert();
+            });
         }
       }
     },
-    [settings.outputMode, settings.name, context]
+    [settings.outputMode, settings.name, settings.buttonMode, context]
   );
 
   const handleButtonClick = useCallback(() => {
@@ -161,18 +260,21 @@ function Button({ context }: { context: PanelExtensionContext }): ReactElement {
   }, [settings.buttonMode, isActive, triggerOutput]);
 
   const handleButtonPress = useCallback(() => {
-    if (settings.buttonMode === "push" && !isActive) {
+    if (settings.buttonMode === "push" && !isHeldRef.current) {
+      isHeldRef.current = true;
       setIsActive(true);
       triggerOutput(true);
     }
-  }, [settings.buttonMode, isActive, triggerOutput]);
+  }, [settings.buttonMode, triggerOutput]);
 
   const handleButtonRelease = useCallback(() => {
-    if (settings.buttonMode === "push" && isActive) {
+    // Only release what this panel pressed, not a state set from elsewhere
+    if (settings.buttonMode === "push" && isHeldRef.current) {
+      isHeldRef.current = false;
       setIsActive(false);
       triggerOutput(false);
     }
-  }, [settings.buttonMode, isActive, triggerOutput]);
+  }, [settings.buttonMode, triggerOutput]);
 
   const buttonDimensions = useMemo(() => {
     const aspectRatio = 2.5;
