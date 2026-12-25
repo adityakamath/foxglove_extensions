@@ -36,7 +36,13 @@ const RESPONSE_SENT = 2;
 // Upper bound on requests still waiting for their response event
 const MAX_PENDING_REQUESTS = 100;
 
+// Shown while no state is known, so it cannot be mistaken for inactive
+const UNKNOWN_COLOR = "#6B7280";
+
 type BoolMessage = { data: boolean };
+
+// undefined: unknown
+type ButtonState = boolean | undefined;
 
 // Where the panel reads the current state from
 type StateSource = { topic: string; type: "bool" | "serviceEvent" };
@@ -65,7 +71,8 @@ type ServiceEvent = {
 };
 
 function Button({ context }: { context: PanelExtensionContext }): ReactElement {
-  const [isActive, setIsActive] = useState(false);
+  // undefined: no state has been clicked or received yet
+  const [isActive, setIsActive] = useState<ButtonState>();
   const [renderDone, setRenderDone] = useState<(() => void) | undefined>();
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [topics, setTopics] = useState<readonly Topic[]>();
@@ -128,7 +135,7 @@ function Button({ context }: { context: PanelExtensionContext }): ReactElement {
   // Forget the state when the button is pointed at something else
   useEffect(() => {
     stateVersionRef.current += 1;
-    setIsActive(false);
+    setIsActive(undefined);
   }, [settings.name, settings.outputMode, settings.stateTopic]);
 
   // Follow state changes made outside this panel
@@ -192,7 +199,7 @@ function Button({ context }: { context: PanelExtensionContext }): ReactElement {
       setSettings((prev) => {
         const newSettings = { ...prev, [key]: value };
         context.saveState(newSettings);
-        if (key === "buttonMode") setIsActive(false);
+        if (key === "buttonMode") setIsActive(undefined);
         if (key === "outputMode" && value === "service") {
           context.unadvertise?.(prev.name);
         }
@@ -276,7 +283,7 @@ function Button({ context }: { context: PanelExtensionContext }): ReactElement {
           // A push button follows the finger, so only a toggle reverts on failure
           const revert = () => {
             if (settings.buttonMode === "toggle" && version === stateVersionRef.current) {
-              setIsActive(!state);
+              setIsActive(isActive); // the value from before this click
             }
           };
           context
@@ -294,12 +301,12 @@ function Button({ context }: { context: PanelExtensionContext }): ReactElement {
         }
       }
     },
-    [settings.outputMode, settings.name, settings.buttonMode, context]
+    [settings.outputMode, settings.name, settings.buttonMode, isActive, context]
   );
 
   const handleButtonClick = useCallback(() => {
     if (settings.buttonMode === "toggle") {
-      const newState = !isActive;
+      const newState = isActive !== true;
       setIsActive(newState);
       triggerOutput(newState);
     }
@@ -322,6 +329,16 @@ function Button({ context }: { context: PanelExtensionContext }): ReactElement {
     }
   }, [settings.buttonMode, triggerOutput]);
 
+  // Release a held button if the panel is closed
+  const releaseRef = useRef(handleButtonRelease);
+  releaseRef.current = handleButtonRelease;
+  useEffect(
+    () => () => {
+      releaseRef.current();
+    },
+    [],
+  );
+
   const buttonDimensions = useMemo(() => {
     const aspectRatio = 2.5;
     const maxHeight = 116;
@@ -333,7 +350,12 @@ function Button({ context }: { context: PanelExtensionContext }): ReactElement {
 
   const buttonStyle = useMemo((): React.CSSProperties => {
     const { width, height } = buttonDimensions;
-    const currentColor = isActive ? settings.activeColor : settings.inactiveColor;
+    const currentColor =
+      isActive == undefined
+        ? UNKNOWN_COLOR
+        : isActive
+          ? settings.activeColor
+          : settings.inactiveColor;
     
     // Darken color for gradient
     const num = parseInt(currentColor.replace("#", ""), 16);
@@ -363,6 +385,10 @@ function Button({ context }: { context: PanelExtensionContext }): ReactElement {
       display: "flex",
       alignItems: "center",
       justifyContent: "center",
+      // A long press must hold the button, not scroll or select
+      touchAction: "none",
+      userSelect: "none",
+      WebkitUserSelect: "none",
     };
   }, [buttonDimensions, isActive, settings.activeColor, settings.inactiveColor]);
 
@@ -370,7 +396,8 @@ function Button({ context }: { context: PanelExtensionContext }): ReactElement {
   const showNoFeedbackHint =
     settings.outputMode === "service" && topics != undefined && source == undefined;
 
-  const displayText = isActive ? settings.activeText : settings.inactiveText;
+  const displayText =
+    isActive == undefined ? "Unknown" : isActive ? settings.activeText : settings.inactiveText;
 
   return (
     <div
@@ -388,24 +415,46 @@ function Button({ context }: { context: PanelExtensionContext }): ReactElement {
     >
       <button
         onClick={handleButtonClick}
-        onMouseDown={(e) => {
+        // Pointer events cover mouse, touch and pen once; push mode ignores onClick
+        onPointerDown={(e) => {
+          if (e.button !== 0) {
+            return;
+          }
           e.currentTarget.style.transform = "scale(0.98)";
           handleButtonPress();
         }}
-        onMouseUp={(e) => {
+        onPointerUp={(e) => {
           e.currentTarget.style.transform = "scale(1)";
           handleButtonRelease();
         }}
-        onMouseEnter={(e) => (e.currentTarget.style.transform = "scale(1.02)")}
-        onMouseLeave={(e) => {
+        onPointerEnter={(e) => (e.currentTarget.style.transform = "scale(1.02)")}
+        onPointerLeave={(e) => {
           e.currentTarget.style.transform = "scale(1)";
           handleButtonRelease();
         }}
-        onTouchStart={handleButtonPress}
-        onTouchEnd={handleButtonRelease}
+        onPointerCancel={handleButtonRelease}
+        onKeyDown={(e) => {
+          if (settings.buttonMode === "push" && (e.key === " " || e.key === "Enter")) {
+            e.preventDefault();
+            if (!e.repeat) {
+              handleButtonPress();
+            }
+          }
+        }}
+        onKeyUp={(e) => {
+          if (e.key === " " || e.key === "Enter") {
+            handleButtonRelease();
+          }
+        }}
+        onBlur={handleButtonRelease}
+        // A long press on a touch screen must not open a menu
+        onContextMenu={(e) => {
+          e.preventDefault();
+        }}
         style={buttonStyle}
       >
-        {displayText}
+        {/* Never the pointer target: if the text under the pointer is removed, React misses the leave event */}
+        <span style={{ pointerEvents: "none" }}>{displayText}</span>
       </button>
       {showNoFeedbackHint && (
         <div style={{ fontSize: "12px", opacity: 0.7, textAlign: "center" }}>

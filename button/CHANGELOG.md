@@ -1,5 +1,12 @@
 # kamath-robotics-button version history
 
+## Unreleased
+
+- A button with no known state is grey and labelled **Unknown**, not shown as inactive
+- Push button: one tap on a touch screen sends one `true` and one `false`, not two of each
+- Push button: releases when a touch is cancelled, the button loses focus or the panel closes
+- Push button: works with Space and Enter, and ignores right clicks
+
 ## 0.0.2
 
 - Button state follows changes made outside the panel: `std_msgs/Bool` messages in publisher mode, and a state source in service mode

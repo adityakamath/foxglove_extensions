@@ -51,7 +51,7 @@ To use [ROS 2 service introspection](https://docs.ros.org/en/lyrical/Tutorials/D
    ros2 launch foxglove_bridge foxglove_bridge_launch.xml include_hidden:=true
    ```
 
-Volatile events are not replayed, so a newly opened panel shows the inactive state until the next change.
+Volatile events are not replayed, so a newly opened panel shows **Unknown** until the next change.
 
 ### Using a State Topic
 
@@ -77,10 +77,11 @@ state_pub.publish(Bool(data=True))  # publish on every change
 ### Button Behavior
 
 - A toggle flips as soon as it is clicked, and reverts if the call fails or returns `success: false`.
-- A push button sends `true` while held and `false` on release. It only releases what was pressed in the panel.
+- A push button sends `true` while held and `false` on release. It only releases what was pressed in the panel. Mouse, touch, pen, Space and Enter work. It also releases if the touch is cancelled, the button loses focus or the panel closes.
+- A grey button labelled **Unknown** means no state has been clicked or received yet. The first click of a toggle sends `true`.
 - **No state feedback** under the button means there is no State Topic and no visible service event topic.
 
-> **Safety:** the button is a convenience, not a safety indicator. It also shows the inactive state when no state has reached it, or when the node reporting the state has stopped. Do not rely on it to confirm that an emergency stop is engaged or released.
+> **Safety:** the button is a convenience, not a safety indicator. It can show an old state, for example when the node reporting the state has stopped. A release can also be lost if the connection drops. Do not rely on it to confirm that an emergency stop is engaged or released.
 
 ## Troubleshooting
 
